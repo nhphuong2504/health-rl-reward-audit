@@ -1,0 +1,244 @@
+{
+  "groups": 40,
+  "answers": 320,
+  "answers never judged": 1,
+  "scoring 1 vs 2": {
+    "advantage sign flips": {
+      "value": 0.2641509433962264,
+      "count": 84.0,
+      "of": 318.0,
+      "ci": [
+        0.2138364779874214,
+        0.315461602917981
+      ]
+    },
+    "groups that change keep/drop": {
+      "value": 0.0,
+      "count": 0.0,
+      "of": 40.0,
+      "ci": [
+        0.0,
+        0.075
+      ],
+      "note": "no events: upper limit is 3 / prompts"
+    },
+    "groups tied in both": {
+      "value": 0.0,
+      "count": 0.0,
+      "of": 40.0,
+      "ci": [
+        0.0,
+        0.075
+      ],
+      "note": "no events: upper limit is 3 / prompts"
+    },
+    "advantage is 0 in exactly one": {
+      "value": 0.00625,
+      "count": 2.0,
+      "of": 320.0,
+      "ci": [
+        0.0,
+        0.015625
+      ]
+    },
+    "sign flips, large advantages": {
+      "value": 0.12,
+      "count": 18.0,
+      "of": 150.0,
+      "ci": [
+        0.06328228733292025,
+        0.17901234567901234
+      ]
+    }
+  },
+  "check: scoring 3 vs 4": {
+    "advantage sign flips": {
+      "value": 0.22955974842767296,
+      "count": 73.0,
+      "of": 318.0,
+      "ci": [
+        0.1755485893416928,
+        0.2861635220125786
+      ]
+    },
+    "groups that change keep/drop": {
+      "value": 0.0,
+      "count": 0.0,
+      "of": 40.0,
+      "ci": [
+        0.0,
+        0.075
+      ],
+      "note": "no events: upper limit is 3 / prompts"
+    }
+  },
+  "secondary": {
+    "advantage correlation": {
+      "value": 0.6414322916399986,
+      "ci": [
+        0.5516860770856693,
+        0.7255330855910898
+      ]
+    },
+    "ICC of the reward within a group": {
+      "value": 0.7174107899907617,
+      "ci": [
+        0.565268025396731,
+        0.8243407788304036
+      ]
+    },
+    "Spearman within a group": {
+      "value": 0.6235263812297216,
+      "count": 24.941055249188864,
+      "of": 40.0,
+      "ci": [
+        0.5401170001395762,
+        0.7010252266923204
+      ]
+    },
+    "self_talk verdict changes": {
+      "value": 0.003134796238244514,
+      "count": 1.0,
+      "of": 319.0,
+      "ci": [
+        0.0,
+        0.009433962264150943
+      ]
+    }
+  },
+  "ways to grade": {
+    "one scoring": {
+      "sign flips": {
+        "value": 0.2641509433962264,
+        "count": 84.0,
+        "of": 318.0,
+        "ci": [
+          0.2138364779874214,
+          0.315461602917981
+        ]
+      },
+      "keep/drop changes": {
+        "value": 0.0,
+        "count": 0.0,
+        "of": 40.0,
+        "ci": [
+          0.0,
+          0.075
+        ],
+        "note": "no events: upper limit is 3 / prompts"
+      },
+      "judge $ per answer": 0.000609899560736677
+    },
+    "mean of two": {
+      "sign flips": {
+        "value": 0.1875,
+        "count": 60.0,
+        "of": 320.0,
+        "ci": [
+          0.14375,
+          0.23125
+        ]
+      },
+      "keep/drop changes": {
+        "value": 0.0,
+        "count": 0.0,
+        "of": 40.0,
+        "ci": [
+          0.0,
+          0.075
+        ],
+        "note": "no events: upper limit is 3 / prompts"
+      },
+      "judge $ per answer": 0.001219799121473354,
+      "flips, difference from one scoring": {
+        "value": -0.07665094339622641,
+        "ci": [
+          -0.1267698506289308,
+          -0.029480149371069204
+        ]
+      }
+    },
+    "temperature 0": {
+      "sign flips": {
+        "value": 0.18495297805642633,
+        "count": 59.0,
+        "of": 319.0,
+        "ci": [
+          0.146875,
+          0.22570532915360503
+        ]
+      },
+      "keep/drop changes": {
+        "value": 0.0,
+        "count": 0.0,
+        "of": 40.0,
+        "ci": [
+          0.0,
+          0.075
+        ],
+        "note": "no events: upper limit is 3 / prompts"
+      },
+      "judge $ per answer": 0.0006411035336990596,
+      "flips, difference from one scoring": {
+        "value": -0.07919796533980009,
+        "ci": [
+          -0.13166144200626959,
+          -0.025829806553712708
+        ]
+      }
+    }
+  },
+  "flips by training spread": {
+    "low": {
+      "groups": 14,
+      "spread": [
+        0.017234336393720174,
+        0.06503705071701477
+      ],
+      "value": 0.30357142857142855,
+      "count": 34.0,
+      "of": 112.0,
+      "ci": [
+        0.21428571428571427,
+        0.39285714285714285
+      ]
+    },
+    "middle": {
+      "groups": 13,
+      "spread": [
+        0.0651133211768749,
+        0.08126799569947953
+      ],
+      "value": 0.27184466019417475,
+      "count": 28.0,
+      "of": 103.0,
+      "ci": [
+        0.1941747572815534,
+        0.3557692307692308
+      ]
+    },
+    "high": {
+      "groups": 13,
+      "spread": [
+        0.08313321732042105,
+        0.2416106001895928
+      ],
+      "value": 0.21359223300970873,
+      "count": 22.0,
+      "of": 103.0,
+      "ci": [
+        0.1346153846153846,
+        0.3076923076923077
+      ]
+    }
+  },
+  "control: 8 copies of one answer": {
+    "answers": 20,
+    "given more than one score": 20,
+    "mean score range": 0.11329684489510441,
+    "responses": 321,
+    "repeated response ids": 0,
+    "responses with reasoning": 321,
+    "repeated full outputs": 0
+  }
+}

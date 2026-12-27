@@ -1,65 +1,59 @@
-# How Stable Is the RL Training Signal?
+# Auditing verifier stability in Goaly’s Health RL recipe
 
-A verifier replay experiment on Goaly Looper. Phuong Nguyen, December 2026.
+Phuong Nguyen · December 2026
 
-**Question.** Looper's Health RL recipe has a judge model (gpt-oss-120B, temperature 1.0) score every answer. If the same judge scores the same answers again, how often does the training signal change direction?
+I trained Qwen3.5-9B on Looper for 20 steps. I wanted to know how often the same judge would reverse the preference between an answer and its group average if it graded the same text again.
 
-**Answer.** I trained for 20 steps, then regraded 320 of that run's own answers.
+**The reconstructed advantage changed sign in 22.6% of comparisons with the original training scores** (95% interval 18.5–26.9%). That’s 267 flips across 1,181 answer–replay pairs from 37 prompts used in optimizer steps. Each answer had four replays. The count measures changes in reconstructed advantage, not changes in the full gradient.
 
-- **26.4% of advantages changed sign** (95% interval 21.4% to 31.5%). An answer the model was pushed toward would have been one it was pushed away from.
-- **No group changed between kept and dropped** (0 of 40, upper limit 7.5%). No group in the run had eight equal rewards, so this run says little about that filter.
+**A second finding surprised me.** Between two fresh regrades, 10 of 84 flips happened with exactly the same reward for the answer itself. The other answers moved the group mean across its score. That’s why I’d check the verifier on whole groups before committing to a long run.
 
-![Left: advantages from two scorings of the same answers. Right: flip rate and judge cost for three ways of grading.](results/figure.png)
+[Reproduce offline](#reproduce-offline) · [Full results](results/results.md) · [Proposed SDK patch and benchmark](contributions/judge-concurrency/README.md) · [Run notes](friction_log.md)
+
+![Two independent regrades of the same answers and the cost of three grading methods](results/figure.png)
 
 ## What I got
 
-**The run.** Qwen3.5-9B, 20 steps, 8 prompts per step, 8 answers per prompt, 25 minutes. Reward moved between 0.47 and 0.62 with no clear trend. Twenty steps are too few to say whether the model improved.
+The run took 25 minutes, with eight prompts per step and eight answers per prompt. Reward ranged from 0.47 to 0.62. Twenty steps are too few to tell whether the model improved.
 
-**The replay.** I picked 40 groups at random and scored each answer four more times with the recipe's own verifier.
+I saved all 167 completed groups. The trainer used 160. I sampled 40 distinct prompts at random without using their scores. Three sampled groups finished sampling but never trained. I kept all 40 for the original repeatability experiment and used only the 37 trained groups for the follow-up above.
 
-| Way to grade | Advantages that change sign | Judge cost per 1,000 answers |
-|---|---|---|
-| One scoring (the recipe) | 26.4% [21.4, 31.5] | $0.61 |
-| Mean of two scorings | 18.8% [14.4, 23.1] | $1.22 |
-| Temperature 0 | 18.5% [14.7, 22.6] | $0.64 |
+The recipe’s gpt-oss-120b judge grades each answer against a rubric and checks for self-talk. For each group I added the saved length penalties, subtracted the group mean and divided by the sample standard deviation. A flip requires opposite, nonzero advantages. The intervals resample whole prompts 10,000 times.
 
-- **Large advantages flip too.** Among answers at least half a standard deviation from the mean in both scorings, 12.0% changed sign.
-- **One example.** An answer about a week of cough and chest tightness scored 0.40, then 0.62. The judge changed its mind on 6 of 30 criteria, and the advantage went from -1.44 to +1.55.
-- **Control.** I had 20 answers graded 8 times each. All 20 got more than one score, and no response was a stored copy.
-- **Close groups looked noisier,** as I expected: 30.4% flips where training rewards were closest together, 21.4% where they were furthest apart. The intervals overlap, so this is only a lead.
+| Grading method | Flips between fresh regrades | Judge cost per 1,000 judged answers |
+|---|---:|---:|
+| One scoring, temperature 1 | 84/318 · 26.4% [21.4, 31.5] | $0.61 |
+| Average of two scores per side | 60/320 · 18.8% [14.4, 23.1] | $1.22 |
+| Temperature 0 | 59/319 · 18.5% [14.7, 22.6] | $0.64 |
 
-Why it matters: the trainer divides each group's advantages by the group's standard deviation. When eight answers score almost the same, small judge noise is scaled up to look like a real preference.
+- **Replication.** Passes 3 and 4 gave 23.0% flips. Averaging compares passes 1–2 against 3–4.
+- **Large changes.** Among answers at least half a standard deviation from the mean in both baseline passes, 18/150 flipped. One answer went from −1.44 to +1.55 as the judge changed six of 30 verdicts.
+- **Keep or drop.** No group changed status (0/40, approximate upper limit 7.5%). No group in the run had eight equal rewards, so this sample tells us little about that filter.
+- **Control.** All 20 answers graded eight times received multiple scores. I found no repeated response IDs or identical full outputs in the control.
+
+I’d evaluate temperature 0 against a held-out accuracy benchmark next. It reduced flips by 7.9 percentage points at nearly the same price. This is one short run with one provider. A judge can consistently make the same mistake. Neither alternative was used to retrain the model.
 
 ## What broke
 
-1. **The recipe runs out of open files on a Mac.** The judge client opens a new HTTP client for every request. Under macOS's default limit of 256, the unmodified recipe stops with `OSError: [Errno 24] Too many open files`. Reproduce it without keys: `python repro/open_files.py 256`. I found this with a fake Looper and judge, and raised the limit before my real run, which had up to 287 judge requests open at once.
-2. **The PyPI recipe ignores `LOOPER_PROJECT`.** The quickstart says to export it, but `0.1.0b2` saves to `dev` unless you pass `--project`. GitHub's main branch has the fix under the same version number.
-3. **`criteria_met` can rise when an answer gets worse.** It counts penalized criteria as met. In `python repro/criteria_met.py`, reward falls from 1.0 to 0.2 while `criteria_met` rises from 0.5 to 1.0. None of the 28,527 default prompts has a penalized criterion, so this only affects people who bring their own rubrics.
+1. **Too many open files.** At a 256-file limit, the unmodified recipe failed on my Mac. The [proposed patch](contributions/judge-concurrency/README.md) limits judge requests across the run and reuses connections. The patched four-step local reproducer finished. In a separate 320-request burst, a cap of 128 completed every request versus 250 for the original client. With ample file descriptors the original client finished faster.
+2. **Project selection.** The PyPI recipe in 0.1.0b2 ignored `LOOPER_PROJECT` and used `dev` without `--project`. The wrapper honors the environment variable. I found a fix on main under the same version number.
+3. **Custom rubrics.** [This example](repro/criteria_met.py) raises `criteria_met` from 0.5 to 1.0 while reward falls from 1.0 to 0.2. Report penalized violations separately. None of the 28,527 default prompts I checked had negative criteria.
 
-## Product feedback
+## What I’d change in Looper
 
-- **Show what start-up is doing.** Both runs printed "each can take minutes" and then nothing for 3 to 5 minutes. I could not tell a queue from a hang.
-- **Split `time/wait_s`.** It adds sampling and judging together. My run spent 603 seconds waiting and 700 training, and the log could not tell me which side to speed up.
-- **Cap judge requests, and count retries.** DeepInfra refused 248 of 2,903 requests (8.5%) with HTTP 429 during training. The recipe retried them without a word. In the replay, at 32 requests at a time, there were none.
-- **Report cost in the SDK.** I had to read my credit in the portal before and after. The 4-step trial cost $1.21.
-- **Keep dropped groups.** The loop reports how many tied groups it dropped, but not which prompts or answers.
+- **Offer a verifier preflight.** The offline prototype uses two saved passes and flags groups where estimated judge noise reaches the spread of the two-pass mean scores. It flagged six groups at temperature 1 and one at zero. Treat these as prompts to inspect, not a pass/fail threshold.
+- **Expose retries and cost.** DeepInfra returned 248 HTTP 429s in 2,903 training requests. The SDK retried silently. Report request counts, retries, token usage and estimated spend separately from Looper credit. The four-step trial used $1.21 of Looper credit.
+- **Explain waiting.** Show queue and sampler startup progress. Split the 603 seconds of combined waiting into time blocked on sampling and judging, accounting for overlap. Retain IDs of dropped groups for diagnosis.
 
-## What I would ship
-
-A **verifier check before long runs**: grade a small sample twice, report the flip rate, and mark groups whose reward spread is no larger than the judge's own noise. The replay here, 40 groups graded four times, cost $0.78. I would also try temperature 0 first, since it cut flips by about 8 points at almost the same price.
-
-## Limits
-
-- One short run, one judge, one provider, 40 prompts.
-- This measures whether the judge repeats itself, not whether it is right. Temperature 0 could repeat the same mistake.
-- I did not retrain with either alternative, so I can't say they give a better model.
-- A flipped advantage does not mean the whole gradient flips. That also depends on clipping, answer length and token probabilities.
-- I used Claude Code to write and run the scripts, check the failures above and draft this page.
-
-## Run it
+## Reproduce offline
 
 ```bash
-./setup.sh && source .venv/bin/activate   # installs, then runs the offline tests
+./setup.sh && source .venv/bin/activate
+python reproduce.py --preflight
+python reproduce.py
+python repro/criteria_met.py
 ```
 
-`reward_audit.py` has four commands: `train`, `score`, `report` and `status`. It wraps the recipe without editing it. Full tables are in [results/results.md](results/results.md), and my notes from the runs are in [friction_log.md](friction_log.md). Raw answers are not published. The judge cost $2.28 in total.
+The [numeric sample](results/numeric/README.md) contains scores and penalties for 320 answers. Costs and duplicate-control summaries come from aggregates. Raw text stays local. For a pilot with your own data, see the [CLI guide](RUNBOOK.md).
+
+I used Claude Code and Codex to write scripts, check failures, analyze the run and draft the report.

@@ -1,0 +1,15 @@
+{
+  "costs": [
+    0.000609899560736677,
+    0.0006411035336990596
+  ],
+  "control: 8 copies of one answer": {
+    "answers": 20,
+    "given more than one score": 20,
+    "mean score range": 0.11329684489510441,
+    "responses": 321,
+    "repeated response ids": 0,
+    "responses with reasoning": 321,
+    "repeated full outputs": 0
+  }
+}

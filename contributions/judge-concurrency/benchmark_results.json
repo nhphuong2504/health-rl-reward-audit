@@ -1,0 +1,72 @@
+{
+  "requests": 320,
+  "delay_s": 1.5,
+  "runs": [
+    {
+      "limit": 256,
+      "cap": 0,
+      "completed": 250,
+      "peak_sends": 320,
+      "seconds": 5.23,
+      "successes_per_s": 47.77,
+      "p95_s": null,
+      "errors": 70,
+      "first_error": "the judge request failed: ConnectError: All connection attempts failed"
+    },
+    {
+      "limit": 256,
+      "cap": 32,
+      "completed": 320,
+      "peak_sends": 32,
+      "seconds": 15.24,
+      "successes_per_s": 21.0,
+      "p95_s": 15.21,
+      "errors": 0,
+      "first_error": null
+    },
+    {
+      "limit": 256,
+      "cap": 128,
+      "completed": 320,
+      "peak_sends": 128,
+      "seconds": 8.65,
+      "successes_per_s": 36.99,
+      "p95_s": 8.61,
+      "errors": 0,
+      "first_error": null
+    },
+    {
+      "limit": 4096,
+      "cap": 0,
+      "completed": 320,
+      "peak_sends": 320,
+      "seconds": 5.39,
+      "successes_per_s": 59.41,
+      "p95_s": 5.38,
+      "errors": 0,
+      "first_error": null
+    },
+    {
+      "limit": 4096,
+      "cap": 32,
+      "completed": 320,
+      "peak_sends": 32,
+      "seconds": 15.17,
+      "successes_per_s": 21.1,
+      "p95_s": 15.14,
+      "errors": 0,
+      "first_error": null
+    },
+    {
+      "limit": 4096,
+      "cap": 128,
+      "completed": 320,
+      "peak_sends": 128,
+      "seconds": 8.51,
+      "successes_per_s": 37.58,
+      "p95_s": 8.48,
+      "errors": 0,
+      "first_error": null
+    }
+  ]
+}

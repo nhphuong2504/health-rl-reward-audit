@@ -1,6 +1,7 @@
 """How stable is the RL training signal? A verifier replay audit of Looper's Health RL recipe.
 
     train    runs the recipe unchanged and saves every group that finishes, dropped ones too
+    preflight  checks two saved pilot scorings without provider calls
     status   what a run cost and where its time went
     score    grades the same saved answers again, with the recipe's own verifier
     report   turns the replays into tables and one figure
@@ -262,8 +263,10 @@ def train(data: Path, recipe_args: list[str], price_in: float, price_out: float)
         )
     rollout, train_step, show = train_rl_async.rollout, train_rl.train_step, health_train.show
     started = 0
-    # Keeps each group's list alive, so its id() names it until the run ends.
-    saved: dict[int, tuple[str, list[Any]]] = {}
+
+    class CapturedGroup(list):
+        """Carry the id with the batch so discarded groups can be freed."""
+        gid: str
 
     async def saving_rollout(configs: Any, runtime: Any, client: Any) -> list[Any]:
         nonlocal started
@@ -272,12 +275,13 @@ def train(data: Path, recipe_args: list[str], price_in: float, price_out: float)
         TAG.set({"gid": gid})
         episodes = await rollout(configs, runtime, client)
         append(data / "groups.jsonl", group_row(gid, configs[0], episodes, penalty))
-        saved[id(episodes)] = (gid, episodes)
-        return episodes
+        group = CapturedGroup(episodes)
+        group.gid = gid
+        return group
 
     async def noting_train_step(client: Any, groups: Any, config: Any, *, step: int) -> Any:
         result = await train_step(client, groups, config, step=step)
-        gids = [saved[id(g)][0] for g in groups]
+        gids = [g.gid for g in groups]
         append(data / "trained.jsonl", {"run": run, "step": step + 1, "gids": gids})
         return result
 
@@ -393,6 +397,8 @@ async def score(args: argparse.Namespace) -> int:
     kind = args.only
     count = args.groups or (40 if kind == "replay" else 20)
     reps = args.reps or (4 if kind == "replay" else 8)
+    if min(count, reps, args.concurrency) < 1 or args.groups == 0 or args.reps == 0:
+        raise SystemExit("groups, reps and concurrency must be positive")
     if not os.environ.get(KEY_ENV):
         raise SystemExit(f"set {KEY_ENV} first")
     settings = {"model": args.model, "url": args.url, "temperature": args.temperature}
@@ -512,6 +518,7 @@ def compare(first: np.ndarray, second: np.ndarray, penalties: np.ndarray) -> dic
         t1, t2 = tied(r1), tied(r2)
         n["both"].append(both.sum())
         n["flip"].append(flip.sum())
+        n["unchanged_flip"].append((flip & (r1 == r2)).sum())
         n["big"].append(big.sum())
         n["big_flip"].append((flip & big).sum())
         n["answers"].append(len(a))
@@ -627,13 +634,94 @@ def cost_per_scoring(data: Path, label: str) -> float | None:
     return spent / judged if judged else None
 
 
+def validate_labels(data: Path, label: str, zero_label: str) -> dict:
+    if label == zero_label:
+        raise SystemExit("baseline and temperature 0 must have distinct labels")
+
+    def settings(name):
+        path = data / f"label_{name}.json"
+        if not path.is_file():
+            raise SystemExit(f"missing judge metadata for {name}")
+        config = json.loads(path.read_text())
+        temp = config.get("temperature")
+        if (not config.get("model") or not config.get("url")
+                or type(temp) not in (int, float) or not math.isfinite(temp)):
+            raise SystemExit(f"invalid judge metadata for {name}")
+        return config
+
+    base = settings(label)
+    if base["temperature"] <= 0:
+        raise SystemExit("baseline temperature must be positive")
+    if (data / f"scores_{zero_label}.jsonl").exists():
+        other = settings(zero_label)
+        if other["temperature"] != 0:
+            raise SystemExit(f"{zero_label} must have temperature 0")
+        if (base["model"], base["url"].rstrip("/")) != (other["model"], other["url"].rstrip("/")):
+            raise SystemExit("judge model or provider differs across labels")
+    return base
+
+
+def pilot(data: Path, label: str, zero_label: str) -> str:
+    """Two passes suffice for an offline stability check on a pilot batch."""
+    config = validate_labels(data, label, zero_label)
+    ids, x, _ = table(data, label, "replay", 2)
+    if len(ids) < 2:
+        raise SystemExit("preflight needs at least two groups with two complete scorings")
+    selected = len(json.loads((data / "selection_replay.json").read_text())["chosen"])
+    groups = {g["gid"]: g["episodes"] for g in read_jsonl(data / "groups.jsonl")}
+    pen = np.array([[e["penalty"] for e in groups[g]] for g in ids])
+    keys, z, _ = table(data, zero_label, "replay", 2)
+    return pilot_summary(config, ids, selected, x, pen, keys, z,
+                         cost_per_scoring(data, label), cost_per_scoring(data, zero_label))
+
+
+def pilot_summary(config, ids, selected, x, pen, keys, z, cost, zero_cost):
+    boot = Bootstrap(len(ids))
+    rows = [f"Verifier preflight | {config['model']} | {len(ids)}/{selected} complete groups",
+            "First two saved passes per setting. No API calls."]
+    settings = [(config["temperature"], x, cost)]
+    paired = len(set(ids) & set(keys))
+    if paired == len(ids):
+        settings.append((0, z[[keys.index(g) for g in ids]], zero_cost))
+    for temp, scores, cost in settings:
+        a, b = scores[..., 0], scores[..., 1]
+        counts = compare(a, b, pen)
+        price = f"${cost * 1000:.2f} per 1,000 judged answers" if cost else "cost unavailable"
+        rows.append(f"Temperature {temp:g} | {price}")
+        for metric in ("advantage sign flips", "sign flips, large advantages", "groups that change keep/drop"):
+            top, bottom = RATES[metric]
+            rows.append(f"  {metric}  {pct(rate(boot, counts[top], counts[bottom]))}")
+        noise = np.sqrt(np.mean((a-b)**2, axis=1)/2)
+        spread = ((a+b)/2).std(axis=1, ddof=1)
+        flags = [g for g, n, sd in zip(ids, noise, spread) if n >= sd and n > 0]
+        rows.append(f"  Estimated noise ≥ spread of mean scores ({len(flags)})  " + ", ".join(map(str, flags)))
+    if paired < len(ids):
+        rows.append(f"Temperature 0 omitted ({paired}/{len(ids)} paired groups).")
+    rows += ["Noise is RMS paired reward difference divided by √2. Flags are exploratory.",
+             "95% prompt bootstrap intervals. * Zero events use 3 / eligible prompts.",
+             "Review flagged groups and check accuracy separately before changing the judge."]
+    return "\n".join(rows)
+
+
 def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Every number of the report, and what the figure draws."""
+    validate_labels(data, label, zero_label)
     groups = {g["gid"]: g for g in read_jsonl(data / "groups.jsonl")}
     ids, x, talk = table(data, label, "replay", 4)
     if len(ids) < 2:
         raise SystemExit("fewer than two groups have all 4 scorings: finish score first")
     pen = np.array([[e["penalty"] for e in groups[g]["episodes"]] for g in ids])
+    original = np.array([[e["reward"] for e in groups[g]["episodes"]] for g in ids])
+    used = {g for r in read_jsonl(data / "trained.jsonl") for g in r["gids"]}
+    trained = np.array([g in used for g in ids])
+    ids0, x0, _ = table(data, zero_label, "replay", 2)
+    m, drawn = replay_metrics(ids, x, talk, pen, original, trained, ids0, x0,
+                              cost_per_scoring(data, label), cost_per_scoring(data, zero_label))
+    add_control(m, data, label)
+    return m, drawn
+
+
+def replay_metrics(ids, x, talk, pen, original, trained, ids0, x0, unit, zero_cost):
+    """Pure computation shared by private logs and the numeric reproduction fixture."""
     boot = Bootstrap(len(ids))
     one = compare(x[..., 0], x[..., 1], pen)
     m: dict[str, Any] = {
@@ -672,16 +760,14 @@ def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], di
     # Three ways to grade. Every comparison is between scorings that share no judge call.
     ways = {"one scoring": one}
     ways["mean of two"] = compare(x[..., :2].mean(2), x[..., 2:].mean(2), pen)
-    unit = cost_per_scoring(data, label)
     costs = {"one scoring": unit, "mean of two": 2 * unit if unit else None}
-    ids0, x0, _ = table(data, zero_label, "replay", 2)
     if ids0:
         # Paired: only the groups that both temperatures scored in full.
         common = [g for g in ids if g in ids0]
         if common == ids:
             at = [ids0.index(g) for g in ids]
             ways["temperature 0"] = compare(x0[at][..., 0], x0[at][..., 1], pen)
-            costs["temperature 0"] = cost_per_scoring(data, zero_label)
+            costs["temperature 0"] = zero_cost
         else:
             m["note"] = f"temperature 0 left out: it covers {len(common)} of {len(ids)} groups"
     base = boot.ratio(one["flip"], one["both"])
@@ -692,7 +778,7 @@ def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], di
             "keep/drop changes": rate(boot, c["fate"], c["group"]),
             "judge $ per answer": costs[name],
         }
-        if name != "one scoring":
+        if name != "one scoring" and c["both"].sum() and one["both"].sum():
             row["flips, difference from one scoring"] = {
                 "value": float(
                     ratio(c["flip"].sum(), c["both"].sum())
@@ -703,7 +789,22 @@ def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], di
         m["ways to grade"][name] = row
 
     # Groups by the reward spread seen in training; the flips come from the replays alone.
-    spread = np.array([np.std([e["reward"] for e in groups[g]["episodes"]], ddof=1) for g in ids])
+    m["flips with unchanged reward"] = {
+        name: {"count": int(c["unchanged_flip"].sum()), "flips": int(c["flip"].sum())}
+        for name, c in ways.items() if name != "mean of two"
+    }
+    if trained.any():
+        paired = Bootstrap(int(trained.sum()))
+        passes = [compare(original[trained], x[trained, :, j], pen[trained]) for j in range(4)]
+        # One row per prompt, keeping all four replays together in each draw.
+        top = sum(c["flip"] for c in passes)
+        bottom = sum(c["both"] for c in passes)
+        m["training vs replay"] = {
+            "groups": int(trained.sum()),
+            "passes": [rate(paired, c["flip"], c["both"]) for c in passes],
+            "pooled": rate(paired, top, bottom),
+        }
+    spread = original.std(axis=1, ddof=1)
     m["flips by training spread"] = {}
     if len(ids) >= 6:
         for name, part in zip(
@@ -715,6 +816,18 @@ def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], di
                 **rate(Bootstrap(len(part)), one["flip"][part], one["both"][part]),
             }
 
+    pairs = []
+    for i, gid in enumerate(ids):
+        a, b = advantages(x[i, :, 0], pen[i]), advantages(x[i, :, 1], pen[i])
+        pairs += [(gid, e, float(a[e]), float(b[e])) for e in range(len(a))]
+    for metric in (m["secondary"]["advantage correlation"], m["secondary"]["ICC of the reward within a group"],
+                   m["secondary"]["Spearman within a group"]):
+        if metric["value"] is not None and not math.isfinite(metric["value"]):
+            metric["value"] = None
+    return m, {"pairs": pairs, "rewards": {g: x[i].tolist() for i, g in enumerate(ids)}}
+
+
+def add_control(m, data, label):
     _, copies, _ = table(data, label, "duplicate", 8)
     if len(copies):
         differ = sum(not tied(c[0]) for c in copies)
@@ -736,12 +849,6 @@ def analyse(data: Path, label: str, zero_label: str) -> tuple[dict[str, Any], di
             "repeated full outputs": len(thought) - len(outputs),
         }
 
-    pairs = []
-    for i, gid in enumerate(ids):
-        a, b = advantages(x[i, :, 0], pen[i]), advantages(x[i, :, 1], pen[i])
-        pairs += [(gid, e, float(a[e]), float(b[e])) for e in range(len(a))]
-    return m, {"pairs": pairs, "rewards": {g: x[i].tolist() for i, g in enumerate(ids)}}
-
 
 # ---------------------------------------------------------------- report
 
@@ -756,6 +863,8 @@ def pct(r: dict[str, Any]) -> str:
 
 
 def number(r: dict[str, Any]) -> str:
+    if r["value"] is None:
+        return "n/a"
     low, high = r["ci"]
     return f"{r['value']:.2f}" + (f" [{low:.2f}, {high:.2f}]" if low is not None else "")
 
@@ -796,6 +905,21 @@ def markdown(m: dict[str, Any]) -> str:
             f"| {name} | {pct(w['sign flips'])} | {pct(w['keep/drop changes'])} | "
             f"{f'{1000 * cost:.2f}' if cost else 'n/a'} | {pct(diff) if diff else ''} |"
         )
+    if t := m.get("training vs replay"):
+        out += ["", f"## Training vs replay ({t['groups']} of {m['groups']} sampled groups trained)",
+                "", "Only groups recorded in optimizer steps enter this comparison. "
+                "The pooled rate counts eligible answer-pass pairs. Each bootstrap draw "
+                "keeps all four passes of a prompt together.", "",
+                "| Original training score vs | Advantage sign flips |", "|---|---|"]
+        for i, entry in enumerate(t["passes"], 1):
+            out.append(f"| Replay {i} | {pct(entry)} |")
+        out.append(f"| All four passes | {pct(t['pooled'])} |")
+    out += ["", "## Flips with identical individual rewards (exploratory)", "",
+            "The length penalty stays fixed. Other answers moved the group mean across "
+            "the answer’s adjusted score.", "",
+            "| Setting | Unchanged reward among flips |", "|---|---|"]
+    for key, entry in m["flips with unchanged reward"].items():
+        out.append(f"| {key} | {entry['count']}/{entry['flips']} |")
     if m.get("note"):
         out += ["", m["note"]]
     if m["flips by training spread"]:
@@ -939,6 +1063,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--concurrency", type=int, default=32)
     s.add_argument("--max-cost", type=float, default=5.0, help="$ over all replays")
     commands.add_parser("status", help="cost, timing and groups of a run")
+    pre = commands.add_parser("preflight", help="check two saved pilot scorings offline")
+    pre.add_argument("--label", default="t1")
+    pre.add_argument("--zero-label", default="t0")
     r = commands.add_parser("report", help="tables and figure")
     r.add_argument("--label", default="t1")
     r.add_argument("--zero-label", default="t0")
@@ -955,6 +1082,8 @@ def main(argv: list[str] | None = None) -> int:
         train(args.data, rest, args.price_in, args.price_out)
     elif args.command == "status":
         status(args.data)
+    elif args.command == "preflight":
+        print(pilot(args.data, args.label, args.zero_label))
     elif args.command == "score":
         return asyncio.run(score(args))
     else:

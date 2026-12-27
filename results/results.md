@@ -22,6 +22,27 @@
 | mean of two | 18.8% [14.4%, 23.1%], 60/320 | 0.0% [0.0%, 7.5%], 0/40 * | 1.22 | -7.7% [-12.7%, -2.9%] |
 | temperature 0 | 18.5% [14.7%, 22.6%], 59/319 | 0.0% [0.0%, 7.5%], 0/40 * | 0.64 | -7.9% [-13.2%, -2.6%] |
 
+## Training vs replay (37 of 40 sampled groups trained)
+
+Only groups recorded in optimizer steps enter this comparison. The pooled rate counts eligible answer-pass pairs. Each bootstrap draw keeps all four passes of a prompt together.
+
+| Original training score vs | Advantage sign flips |
+|---|---|
+| Replay 1 | 24.4% [18.9%, 30.3%], 72/295 |
+| Replay 2 | 19.3% [14.5%, 24.1%], 57/295 |
+| Replay 3 | 20.3% [15.2%, 25.7%], 60/296 |
+| Replay 4 | 26.4% [20.8%, 32.4%], 78/295 |
+| All four passes | 22.6% [18.5%, 26.9%], 267/1181 |
+
+## Flips with identical individual rewards (exploratory)
+
+The length penalty stays fixed. Other answers moved the group mean across the answer’s adjusted score.
+
+| Setting | Unchanged reward among flips |
+|---|---|
+| one scoring | 10/84 |
+| temperature 0 | 9/59 |
+
 | Training reward spread (exploratory) | Groups | Sign flips |
 |---|---|---|
 | low (sd 0.017 to 0.065) | 14 | 30.4% [21.4%, 39.3%], 34/112 |

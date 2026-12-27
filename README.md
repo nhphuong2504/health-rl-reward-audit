@@ -56,4 +56,4 @@ python repro/criteria_met.py
 
 The [numeric sample](results/numeric/README.md) contains scores and penalties for 320 answers. Costs and duplicate-control summaries come from aggregates. Raw text stays local. For a pilot with your own data, see the [CLI guide](RUNBOOK.md).
 
-**AI assistance.** I used Claude Code and Codex throughout the project for implementation, debugging, statistical analysis, and editing. I reviewed the results and take responsibility for the conclusions.
+

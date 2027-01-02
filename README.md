@@ -2,6 +2,8 @@
 
 Phuong Nguyen · December 2026
 
+This repository documents the training run and verifier audit. For a reusable analysis of how other answers in a group affect each training signal, see the [offline replay example in RewardScope](https://github.com/nhphuong2504/rewardscope/tree/main/examples/health).
+
 I trained Qwen3.5-9B on Looper for 20 steps. I wanted to know how often the same judge would reverse the preference between an answer and its group average if it graded the same text again.
 
 **The reconstructed advantage changed sign in 22.6% of comparisons with the original training scores** (95% interval 18.5–26.9%). That’s 267 flips across 1,181 answer–replay pairs from 37 prompts used in optimizer steps. Each answer had four replays. The count measures changes in reconstructed advantage, not changes in the full gradient.
@@ -55,5 +57,3 @@ python repro/criteria_met.py
 ```
 
 The [numeric sample](results/numeric/README.md) contains scores and penalties for 320 answers. Costs and duplicate-control summaries come from aggregates. Raw text stays local. For a pilot with your own data, see the [CLI guide](RUNBOOK.md).
-
-
